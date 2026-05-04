@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>네이버 플레이스 순위 확인</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="input-view" id="inputView">
+        <div class="brand-row">
+          <span class="brand-mark">N</span>
+          <span>Place Audit</span>
+        </div>
+
+        <div class="hero">
+          <p class="eyebrow">Naver Place Rank Checker</p>
+          <h1>공유 링크와 검색 키워드로 네이버 플레이스 노출 순위를 확인합니다.</h1>
+          <p class="hero-copy">
+            naver.me 공유 링크나 네이버 지도 URL을 넣으면 최종 플레이스 ID를 찾고, 입력한 키워드로 네이버 플레이스 검색 결과에서 몇 번째에 나오는지 수집합니다.
+          </p>
+        </div>
+
+        <form class="link-form" id="auditForm">
+          <label for="placeUrl">네이버 플레이스 공유 링크</label>
+          <div class="input-row">
+            <input
+              id="placeUrl"
+              type="url"
+              value="https://naver.me/xhzMbtVE"
+              placeholder="https://naver.me/... 또는 https://map.naver.com/p/entry/place/..."
+              autocomplete="url"
+              required
+            />
+            <button type="submit">분석하기</button>
+          </div>
+
+          <label class="keyword-label" for="keywordInput">검색 키워드</label>
+          <textarea
+            id="keywordInput"
+            rows="4"
+            placeholder="예: 강남역 카페&#10;역삼동 디저트&#10;매장명"
+          ></textarea>
+          <p class="form-hint" id="formHint">
+            키워드는 줄바꿈 또는 쉼표로 구분합니다. 비워두면 매장명, 업종, 주소에서 후보 키워드를 자동으로 만듭니다.
+          </p>
+        </form>
+      </section>
+
+      <section class="analysis-view" id="analysisView" hidden>
+        <header class="analysis-header">
+          <div>
+            <p class="eyebrow">Analysis Result</p>
+            <h2>플레이스 순위 리포트</h2>
+            <p class="submitted-url" id="submittedUrl"></p>
+          </div>
+          <button class="ghost-button" id="backButton" type="button">다시 분석</button>
+        </header>
+
+        <div class="loading-panel" id="loadingPanel">
+          <span class="loader"></span>
+          <div>
+            <strong>링크와 검색 결과를 수집하고 있습니다</strong>
+            <p id="loadingText">공유 URL의 최종 목적지를 확인하는 중입니다.</p>
+          </div>
+        </div>
+
+        <div class="result-wrap" id="resultWrap" hidden>
+          <div class="score-panel">
+            <div class="score-circle">
+              <strong id="scoreValue">0</strong>
+              <span>점</span>
+            </div>
+            <div>
+              <p class="score-label" id="scoreLabel"></p>
+              <p class="score-copy" id="scoreCopy"></p>
+            </div>
+          </div>
+
+          <section class="signal-panel">
+            <div>
+              <p class="eyebrow">Collected Signals</p>
+              <h3>수집 정보</h3>
+            </div>
+            <dl class="signal-list" id="signalList"></dl>
+          </section>
+
+          <section class="signal-panel ranking-panel">
+            <div>
+              <p class="eyebrow">Search Ranking</p>
+              <h3>키워드별 순위</h3>
+            </div>
+            <div class="ranking-list" id="rankingList"></div>
+          </section>
+
+          <section class="signal-panel">
+            <div>
+              <p class="eyebrow">Keyword Signals</p>
+              <h3>사용한 키워드</h3>
+            </div>
+            <div class="keyword-list" id="keywordList"></div>
+          </section>
+
+          <div class="result-grid" id="issueGrid"></div>
+
+          <section class="action-plan">
+            <div>
+              <p class="eyebrow">Next Actions</p>
+              <h3>우선 개선 항목</h3>
+            </div>
+            <ol id="actionList"></ol>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const auditForm = document.querySelector("#auditForm");
+      const inputView = document.querySelector("#inputView");
+      const analysisView = document.querySelector("#analysisView");
+      const loadingPanel = document.querySelector("#loadingPanel");
+      const loadingText = document.querySelector("#loadingText");
+      const resultWrap = document.querySelector("#resultWrap");
+      const placeUrl = document.querySelector("#placeUrl");
+      const keywordInput = document.querySelector("#keywordInput");
+      const formHint = document.querySelector("#formHint");
+      const submittedUrl = document.querySelector("#submittedUrl");
+      const backButton = document.querySelector("#backButton");
+      const scoreValue = document.querySelector("#scoreValue");
+      const scoreLabel = document.querySelector("#scoreLabel");
+      const scoreCopy = document.querySelector("#scoreCopy");
+      const signalList = document.querySelector("#signalList");
+      const keywordList = document.querySelector("#keywordList");
+      const rankingList = document.querySelector("#rankingList");
+      const issueGrid = document.querySelector("#issueGrid");
+      const actionList = document.querySelector("#actionList");
+
+      const validHosts = [
+        "naver.me",
+        "map.naver.com",
+        "pcmap.place.naver.com",
+        "m.place.naver.com",
+        "place.naver.com",
+      ];
+
+      function normalizeUrl(value) {
+        const trimmed = value.trim();
+        if (!trimmed) return "";
+        return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function parseKeywords(value) {
+        return [...new Set(value.split(/[\n,]/).map((item) => item.trim()).filter(Boolean))];
+      }
+
+      function extractLocalSignals(url) {
+        const parsed = new URL(url);
+        const path = parsed.pathname;
+        const placeId = path.match(/(?:place|entry\/place)\/(\d{5,})/)?.[1] || "";
+        const placePath = parsed.searchParams.get("placePath") || "";
+        const keywords = parseKeywords(keywordInput.value);
+
+        return {
+          inputUrl: url,
+          resolvedUrl: url,
+          host: parsed.hostname.replace(/^www\./, ""),
+          placeId,
+          placePath,
+          status: "브라우저 단독 분석",
+          pageFetchStatus: "서버 연결 실패로 실시간 수집 불가",
+          isShortLink: parsed.hostname.replace(/^www\./, "") === "naver.me",
+          isRateLimited: false,
+          keywords,
+          rankings: [],
+          searchDepth: { maxRankChecked: 100 },
+          collectable: {
+            id: Boolean(placeId),
+            title: false,
+            category: false,
+            reviews: false,
+            photos: false,
+            booking: false,
+            businessHours: false,
+          },
+        };
+      }
+
+      async function analyzeUrl(url, keywords) {
+        try {
+          const response = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, keywords }),
+          });
+
+          if (!response.ok) throw new Error("server unavailable");
+          return await response.json();
+        } catch (error) {
+          return {
+            ...extractLocalSignals(url),
+            serverNote:
+              "로컬 서버가 실행되지 않아 브라우저에서 가능한 URL 구조 분석만 표시합니다. 실시간 순위 수집은 server.js 실행이 필요합니다.",
+          };
+        }
+      }
+
+      function buildIssues(report) {
+        const issues = [];
+        const missingRankings = !report.rankings?.length || report.rankings.every((item) => !item.found);
+        const lowRankings = (report.rankings || []).filter((item) => item.found && item.rank > 20);
+
+        if (!report.placeId) {
+          issues.push({
+            level: "높음",
+            title: "플레이스 ID를 찾지 못했습니다.",
+            body: "검색 순위는 네이버 지도 결과의 placeId와 대상 매장의 placeId를 비교해 계산합니다. 공유 링크가 최종 플레이스 URL로 해석되어야 합니다.",
+            actions: ["네이버 지도에서 복사한 공유 링크 사용", "map.naver.com 또는 naver.me 링크 형식 확인"],
+          });
+        }
+
+        if (missingRankings && report.placeId) {
+          issues.push({
+            level: "높음",
+            title: "확인한 키워드에서 순위를 찾지 못했습니다.",
+            body: `현재 설정은 키워드마다 최대 ${report.searchDepth?.maxRankChecked || 100}위까지 확인합니다. 그 안에 없거나 네이버 검색 결과 구조가 바뀌면 미노출로 표시됩니다.`,
+            actions: ["매장명 포함 키워드로 재확인", "지역명 + 업종 키워드 추가", "더 구체적인 서비스명 키워드 추가"],
+          });
+        }
+
+        if (lowRankings.length) {
+          issues.push({
+            level: "중간",
+            title: "일부 키워드의 노출 순위가 낮습니다.",
+            body: `${lowRankings.map((item) => `${item.keyword} ${item.rank}위`).join(", ")}로 확인되었습니다. 1페이지 밖 키워드는 방문자 행동 신호와 콘텐츠 일치도를 같이 보강하는 편이 좋습니다.`,
+            actions: ["대표 키워드를 플레이스 소개와 메뉴명에 반영", "방문자 리뷰에서 반복되는 표현 확인", "사진과 메뉴 정보를 최신 상태로 갱신"],
+          });
+        }
+
+        if (report.isRateLimited) {
+          issues.push({
+            level: "높음",
+            title: "플레이스 상세 페이지 접근이 제한되었습니다.",
+            body: "네이버가 과도한 요청으로 판단하면 일부 정보 수집이 제한됩니다. 실제 운영 수집기는 요청 간격과 캐시가 필요합니다.",
+            actions: ["placeId별 결과 캐시", "요청 간격 제한", "429 응답 시 재시도 중단"],
+          });
+        }
+
+        if (!report.collectable?.category) {
+          issues.push({
+            level: "중간",
+            title: "업종 정보를 충분히 수집하지 못했습니다.",
+            body: "업종 정보가 있어야 지역명 + 업종 형태의 검색 키워드를 안정적으로 만들 수 있습니다.",
+            actions: ["플레이스 상세 페이지의 카테고리 확인", "직접 키워드 입력으로 보완"],
+          });
+        }
+
+        if (!issues.length) {
+          issues.push({
+            level: "양호",
+            title: "입력한 키워드에서 순위가 확인되었습니다.",
+            body: "현재 링크 해석과 키워드별 검색 순위 수집이 정상적으로 완료되었습니다. 같은 키워드를 주기적으로 비교하면 순위 변동 추적에 사용할 수 있습니다.",
+            actions: ["핵심 키워드 목록 고정", "주기적 수집 기록 저장", "순위 변동 폭 확인"],
+          });
+        }
+
+        return issues;
+      }
+
+      function calculateScore(report, issues) {
+        let score = 88;
+        const bestRank = Math.min(...(report.rankings || []).filter((item) => item.found).map((item) => item.rank), 999);
+        if (!report.placeId) score -= 28;
+        if (report.isRateLimited) score -= 12;
+        if (!report.rankings?.length) score -= 18;
+        if (bestRank > 50) score -= 18;
+        else if (bestRank > 20) score -= 10;
+        else if (bestRank > 10) score -= 5;
+        if (!report.collectable?.category) score -= 6;
+        score -= Math.max(0, issues.length - 3) * 2;
+        return Math.max(20, Math.min(96, score));
+      }
+
+      function renderScore(score, report) {
+        const foundCount = (report.rankings || []).filter((item) => item.found).length;
+        const label =
+          foundCount > 0 ? `${foundCount}개 키워드에서 순위 확인` : report.placeId ? "검색 순위 미확인" : "플레이스 ID 확인 필요";
+        const copy = report.placeId
+          ? `플레이스 ID ${report.placeId}를 기준으로 네이버 지도 검색 결과를 비교했습니다. 순위는 현재 조회 시점의 모바일 지도 검색 결과 기준입니다.`
+          : "공유 링크에서 플레이스 ID를 먼저 찾아야 검색 결과와 대상 매장을 비교할 수 있습니다.";
+
+        scoreValue.textContent = score;
+        scoreLabel.textContent = label;
+        scoreCopy.textContent = copy;
+        document.documentElement.style.setProperty("--score", `${score}%`);
+      }
+
+      function renderSignals(report) {
+        const rows = [
+          ["입력 링크", report.inputUrl],
+          ["최종 URL", report.resolvedUrl || "확인 불가"],
+          ["도메인", report.host || "확인 불가"],
+          ["플레이스 ID", report.placeId || "확인 불가"],
+          ["매장명", report.placeName || "확인 불가"],
+          ["카테고리", report.category || "확인 불가"],
+          ["주소", report.address || "확인 불가"],
+          ["수집 상태", report.status || "확인 중"],
+          ["상세 페이지", report.pageFetchStatus || "확인 불가"],
+          ["검색 범위", `키워드별 최대 ${report.searchDepth?.maxRankChecked || 100}위`],
+        ];
+
+        signalList.innerHTML = rows
+          .map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`)
+          .join("");
+      }
+
+      function renderKeywords(report) {
+        const keywords = report.keywords?.length ? report.keywords : ["키워드 없음"];
+        keywordList.innerHTML = keywords.map((keyword) => `<span>${escapeHtml(keyword)}</span>`).join("");
+      }
+
+      function renderRankings(report) {
+        const rankings = report.rankings || [];
+        if (!rankings.length) {
+          rankingList.innerHTML = `<p class="empty-copy">순위 수집 결과가 없습니다. 플레이스 ID와 검색 키워드를 확인해 주세요.</p>`;
+          return;
+        }
+
+        rankingList.innerHTML = rankings
+          .map((item) => {
+            const status = item.found ? `${item.rank}위` : `${item.checkedCount || 0}위 안에 없음`;
+            const preview = item.preview?.length
+              ? `<ol class="preview-list">${item.preview
+                  .map((place) => `<li>${escapeHtml(place.name)} <span>${escapeHtml(place.category)}</span></li>`)
+                  .join("")}</ol>`
+              : `<p class="empty-copy">검색 결과 미리보기를 가져오지 못했습니다.</p>`;
+
+            return `
+              <article class="ranking-card ${item.found ? "found" : "missing"}">
+                <div class="ranking-head">
+                  <div>
+                    <strong>${escapeHtml(item.keyword)}</strong>
+                    <span>총 ${escapeHtml(item.totalCount ?? "미확인")}개 결과</span>
+                  </div>
+                  <b>${escapeHtml(status)}</b>
+                </div>
+                ${item.matched ? `<p class="matched-place">매칭: ${escapeHtml(item.matched.name)} · ${escapeHtml(item.matched.category)}</p>` : ""}
+                ${preview}
+                ${item.error ? `<p class="empty-copy">오류: ${escapeHtml(item.error)}</p>` : ""}
+              </article>
+            `;
+          })
+          .join("");
+      }
+
+      function renderIssues(issues) {
+        issueGrid.innerHTML = issues
+          .map(
+            (issue, index) => `
+              <article class="result-card ${index === 0 ? "priority" : ""}">
+                <span class="tag">${escapeHtml(issue.level)}</span>
+                <h3>${escapeHtml(issue.title)}</h3>
+                <p>${escapeHtml(issue.body)}</p>
+                <ul>${issue.actions.map((action) => `<li>${escapeHtml(action)}</li>`).join("")}</ul>
+              </article>
+            `,
+          )
+          .join("");
+      }
+
+      function renderActions(issues) {
+        const actions = issues.flatMap((issue) => issue.actions).slice(0, 7);
+        actionList.innerHTML = actions.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+      }
+
+      auditForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const normalized = normalizeUrl(placeUrl.value);
+
+        try {
+          const parsed = new URL(normalized);
+          const host = parsed.hostname.replace(/^www\./, "");
+          if (!validHosts.some((validHost) => host === validHost || host.endsWith(`.${validHost}`))) {
+            throw new Error("invalid host");
+          }
+
+          inputView.hidden = true;
+          analysisView.hidden = false;
+          loadingPanel.hidden = false;
+          resultWrap.hidden = true;
+          submittedUrl.textContent = normalized;
+
+          loadingText.textContent = "공유 링크를 최종 네이버 지도 URL로 변환하는 중입니다.";
+          const report = await analyzeUrl(normalized, parseKeywords(keywordInput.value));
+          loadingText.textContent = "키워드별 검색 순위와 개선 항목을 정리하는 중입니다.";
+
+          const issues = buildIssues(report);
+          const score = calculateScore(report, issues);
+          renderScore(score, report);
+          renderSignals(report);
+          renderRankings(report);
+          renderKeywords(report);
+          renderIssues(issues);
+          renderActions(issues);
+
+          loadingPanel.hidden = true;
+          resultWrap.hidden = false;
+          formHint.classList.remove("error");
+        } catch (error) {
+          inputView.hidden = false;
+          analysisView.hidden = true;
+          formHint.textContent = "네이버 플레이스 링크 형식을 확인해 주세요.";
+          formHint.classList.add("error");
+        }
+      });
+
+      backButton.addEventListener("click", () => {
+        analysisView.hidden = true;
+        inputView.hidden = false;
+        loadingPanel.hidden = false;
+        resultWrap.hidden = true;
+        placeUrl.focus();
+      });
+    </script>
+  </body>
+</html>

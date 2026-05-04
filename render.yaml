@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: moa1-place-audit
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.js
